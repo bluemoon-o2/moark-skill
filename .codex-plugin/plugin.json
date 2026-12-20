@@ -1,0 +1,33 @@
+{
+  "name": "moark",
+  "version": "0.1.0",
+  "description": "Operate moark.com compute instances, JupyterLab/SSH, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
+  "author": {
+    "name": "Personal"
+  },
+  "keywords": [
+    "moark",
+    "gpu",
+    "jupyterlab",
+    "ssh",
+    "compute",
+    "cli"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Moark",
+    "shortDescription": "Moark compute and JupyterLab operator",
+    "longDescription": "List and control GPU/CPU instances, open SSH tunnels, drive JupyterLab, transfer files with hashes, and manage the rest of the moark console through one auditable CLI.",
+    "developerName": "Personal",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "List my moark compute instances and show GPU availability.",
+      "Start this instance with --wait and then check its JupyterLab.",
+      "Run a recoverable training job in JupyterLab and tail its logs."
+    ]
+  }
+}

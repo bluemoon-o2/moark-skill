@@ -1,0 +1,7 @@
+__pycache__
+*.pyc
+*.tmp
+config.json
+*.log
+.pytest_cache
+.DS_Store

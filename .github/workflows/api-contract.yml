@@ -1,0 +1,41 @@
+name: API contract check
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Detect live credentials
+        id: creds
+        env:
+          MOARK_COOKIE: ${{ secrets.MOARK_COOKIE }}
+          MOARK_TOKEN: ${{ secrets.MOARK_TOKEN }}
+        run: |
+          if [ -z "$MOARK_COOKIE" ] && [ -z "$MOARK_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No MOARK_COOKIE/MOARK_TOKEN secret configured; skipping live API contract check."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Offline tests
+        working-directory: skills/moark
+        run: python3 -m unittest discover -s tests
+
+      - name: Probe live API contract
+        if: steps.creds.outputs.configured == 'true'
+        working-directory: skills/moark
+        env:
+          MOARK_COOKIE: ${{ secrets.MOARK_COOKIE }}
+          MOARK_TOKEN: ${{ secrets.MOARK_TOKEN }}
+        run: python3 scripts/moark.py api-refresh --json

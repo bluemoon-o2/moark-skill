@@ -1,0 +1,136 @@
+{
+  "schema_version": "1.0",
+  "endpoints": [
+    {
+      "name": "userinfo",
+      "auth": "cookie",
+      "path": "/userinfo",
+      "expected_fields": [
+        "username",
+        "name",
+        "namespace_path"
+      ]
+    },
+    {
+      "name": "instances",
+      "auth": "cookie",
+      "path": "/market/{ns}/instances",
+      "expected_fields": [
+        "id",
+        "ident",
+        "status",
+        "gpu_model",
+        "gpu_num"
+      ]
+    },
+    {
+      "name": "claw_url",
+      "auth": "cookie",
+      "path": "/market/{ns}/instances/claw-url",
+      "expected_fields": []
+    },
+    {
+      "name": "gpus",
+      "auth": "cookie",
+      "path": "/market/gpus",
+      "expected_fields": []
+    },
+    {
+      "name": "machines_gpus",
+      "auth": "cookie",
+      "path": "/market/machines/gpus",
+      "expected_fields": []
+    },
+    {
+      "name": "products",
+      "auth": "cookie",
+      "path": "/market/products",
+      "expected_fields": []
+    },
+    {
+      "name": "vendors",
+      "auth": "cookie",
+      "path": "/market/vendors",
+      "expected_fields": []
+    },
+    {
+      "name": "zones",
+      "auth": "cookie",
+      "path": "/market/zones",
+      "expected_fields": []
+    },
+    {
+      "name": "tags_billing",
+      "auth": "cookie",
+      "path": "/tags?category_slugs=billing-unit",
+      "expected_fields": []
+    },
+    {
+      "name": "tags_service",
+      "auth": "cookie",
+      "path": "/tags?category_slugs=serverless-service",
+      "expected_fields": []
+    },
+    {
+      "name": "tokens",
+      "auth": "cookie",
+      "path": "/{ns}/tokens",
+      "expected_fields": []
+    },
+    {
+      "name": "wallet",
+      "auth": "cookie",
+      "path": "/{ns}/wallet",
+      "expected_fields": []
+    },
+    {
+      "name": "asset_overview",
+      "auth": "cookie",
+      "path": "/{ns}/asset-overview",
+      "expected_fields": []
+    },
+    {
+      "name": "credit",
+      "auth": "cookie",
+      "path": "/{ns}/credit",
+      "expected_fields": []
+    },
+    {
+      "name": "orders",
+      "auth": "cookie",
+      "path": "/{ns}/orders",
+      "expected_fields": []
+    },
+    {
+      "name": "usage_summary",
+      "auth": "cookie",
+      "path": "/{ns}/inference-log/operation-summary",
+      "expected_fields": []
+    },
+    {
+      "name": "usage_operations",
+      "auth": "cookie",
+      "path": "/{ns}/inference-log/operation-stats",
+      "expected_fields": []
+    },
+    {
+      "name": "inference_logs",
+      "auth": "cookie",
+      "path": "/{ns}/inference-logs",
+      "expected_fields": []
+    },
+    {
+      "name": "openapi_instances",
+      "auth": "token",
+      "path": "/compute/instances",
+      "expected_fields": [
+        "id",
+        "status",
+        "gpu_model",
+        "gpu_num",
+        "billing_type",
+        "ssh_props"
+      ]
+    }
+  ]
+}

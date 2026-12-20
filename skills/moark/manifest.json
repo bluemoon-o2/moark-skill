@@ -1,0 +1,57 @@
+{
+  "name": "moark",
+  "version": "0.1.0",
+  "status": "public-release-candidate",
+  "description": "Operate moark.com compute instances, JupyterLab/SSH, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
+  "entrypoint": "scripts/moark.py",
+  "skill": "SKILL.md",
+  "readme": "README.md",
+  "license": "LICENSE",
+  "commands": [
+    "instances", "show", "gpus", "balance", "models", "datasets",
+    "training", "workflows", "tokens", "usage", "logs", "orders",
+    "teems", "start", "stop", "reboot", "rm", "passwd", "ports",
+    "jupyter", "ssh", "tunnel", "tunnels", "claw", "jlab",
+    "exec", "py", "alias", "self-test", "api-refresh", "doctor", "auth"
+  ],
+  "auth": {
+    "session_cookie": {
+      "flags": ["--cookie", "--session-token", "--cookie-file"],
+      "env": ["MOARK_COOKIE", "MOARK_SESSION_TOKEN"],
+      "config_keys": ["cookie", "base", "namespace"],
+      "scope": "full dashboard API at https://moark.com/api/base"
+    },
+    "openapi_access_token": {
+      "flags": ["--access-token", "--access-base"],
+      "env": ["MOARK_TOKEN", "MOARK_ACCESS_TOKEN", "MOARK_OPENAPI_BASE"],
+      "config_keys": ["access_token", "access_base"],
+      "default_base": "https://api.moark.com/v1",
+      "scope": [
+        "instances", "show", "start", "stop", "reboot",
+        "ssh metadata", "jupyter", "jlab", "exec", "py"
+      ]
+    }
+  },
+  "requires": {
+    "python": "3.12+ (stock CPython; verified with -S -E)",
+    "runtime_modules": ["zlib", "urllib", "shutil", "tempfile", "sqlite3"],
+    "binaries": ["ssh"],
+    "optional_binaries": ["sshpass"]
+  },
+  "tests": {
+    "command": "python3 -m unittest discover -s tests",
+    "count": 136,
+    "offline": true
+  },
+  "limitations": [
+    "Model create fails server-side ('can't get Gitee AccessToken'); dataset create returns no record; mutation payloads are best-effort.",
+    "Reverse-engineered API snapshot; no automatic docs-freshness/contract-refresh mechanism.",
+    "No team-delete endpoint on the platform.",
+    "OpenAPI access token covers compute lifecyle, SSH metadata and Jupyter; remaining commands need a session cookie.",
+    "OpenAPI jupyter-token success shape is best-effort until verified on a running instance."
+  ],
+  "files": [
+    "SKILL.md", "README.md", "LICENSE",
+    "manifest.json", "install.sh", "scripts/", "references/", "tests/"
+  ]
+}
