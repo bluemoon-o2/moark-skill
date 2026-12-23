@@ -1,5 +1,6 @@
 """Offline tests for the moark CLI (no network)."""
 import io
+import json
 import os
 import sys
 import tempfile
@@ -20,6 +21,7 @@ import moark_model_hub as model_hub  # noqa: E402
 import moark_models as models  # noqa: E402
 import moark_orgapi as orgapi  # noqa: E402
 import moark_orders as orders  # noqa: E402
+import moark_rent as rent  # noqa: E402
 import moark_ssh as sshmod  # noqa: E402
 import moark_training as training  # noqa: E402
 import moark_workflows as workflows  # noqa: E402
@@ -325,6 +327,37 @@ class TestMarket(unittest.TestCase):
                          "https://moark.com/api/pay")
         self.assertEqual(market.pay_base_for("https://example.test/api/base/"),
                          "https://example.test/api/pay")
+
+    def test_coupon_scope_matching(self):
+        coupon = {
+            "id": 147064, "ident": "THHLZBE2R1BK0R1L",
+            "balance": 350.97, "expired_at": 1804953600000,
+            "scope": {
+                "coupon_scope": True,
+                "vendor": "gitee",
+                "region": "gitee-xili-arm-vms",
+                "hosts": ["xili-metax-node03"],
+            },
+        }
+        covered = {
+            "product_id": 143, "vendor": "gitee",
+            "region": "gitee-xili-arm-vms", "machine_ident": "xili-metax-node03",
+        }
+        uncovered = {
+            "product_id": 149, "vendor": "metax",
+            "region": "metax-vms-ygf", "machine_ident": "cloud-factory-metax-c550-node04",
+        }
+        self.assertTrue(market.coupon_matches_product(coupon, covered))
+        self.assertFalse(market.coupon_matches_product(coupon, uncovered))
+        self.assertTrue(market.coupon_matches_product(
+            {"scope": {"coupon_scope": False}}, uncovered
+        ))
+        self.assertIn("xili-metax-node03", market.coupon_scope_text(coupon))
+        self.assertIn("gitee-xili-arm-vms", market.coupon_scope_text(coupon))
+        self.assertEqual(
+            market.coupon_scope_text({"scope": {"coupon_scope": False}}),
+            "all vendors/regions",
+        )
 
 
 class TestModels(unittest.TestCase):
@@ -697,6 +730,273 @@ class TestOrders(unittest.TestCase):
         self.assertIn("已支付", text)
         self.assertIn("Price breakdown", text)
         self.assertIn("RTX 5090", text)
+
+
+class TestRent(unittest.TestCase):
+    PRODUCT = {
+        "product_id": 148,
+        "machine_ident": "cloud-factory-metax-c550-node02",
+        "ident": "cloud-factory-metax-c550-node02",
+        "vendor": "metax",
+        "region": "metax-vms-ygf",
+        "gpu_model": "曦云 C550",
+        "gpu_model_id": 25,
+        "gpu_num": 16,
+        "gpu_idle": 8,
+        "vram": 32,
+        "health_status": 1,
+        "expired_at": 4102444800000,
+        "product_type": "virtual_gpu",
+        "hour_price": 3.5,
+        "day_price": 84.0,
+        "week_price": 588.0,
+        "month_price": 2520.0,
+    }
+    PRODUCT2 = {
+        **PRODUCT,
+        "product_id": 90,
+        "machine_ident": "suanjia-nvidia5090-node01",
+        "ident": "suanjia-nvidia5090-node01",
+        "gpu_model": "RTX 5090",
+        "gpu_num": 8,
+        "gpu_idle": 2,
+        "product_type": "physical_gpu",
+        "hour_price": 4.0,
+    }
+    IMAGE_TREE = [
+        {"label": "Pytorch", "value": "Pytorch", "children": [
+            {"label": "2.10", "value": "2.10", "children": [
+                {"label": "Python 3.12", "value": "Python 3.12", "children": [
+                    {"label": "maca 3.9.0.0", "value": "maca 3.9.0.0", "image": {
+                        "id": 206, "ident": "metax/maca-pytorch:2.10",
+                        "framework": "Pytorch", "framework_version": "2.10",
+                        "language": "Python", "language_version": "3.12",
+                        "driver": "maca", "driver_version": "3.9.0.0",
+                    }},
+                ]},
+            ]},
+        ]},
+        {"label": "vLLM", "value": "vLLM", "children": [
+            {"label": "0.30.0", "value": "0.30.0", "image": {
+                "id": 209, "ident": "metax/vllm-metax:0.30.0",
+                "framework": "vLLM", "framework_version": "0.30.0",
+                "language": "Python", "language_version": "3.12",
+                "driver": "maca", "driver_version": "3.9.0.1010",
+            }},
+        ]},
+    ]
+
+    def parser_args(self, argv):
+        import moark
+        return moark.build_parser().parse_args(argv)
+
+    def test_flatten_and_resolve_image(self):
+        images = rent.flatten_images(self.IMAGE_TREE)
+        self.assertEqual([item["id"] for item in images], [206, 209])
+        self.assertEqual(rent.resolve_image(images)["id"], 206)
+        self.assertEqual(rent.resolve_image(images, "209")["id"], 209)
+        self.assertEqual(rent.resolve_image(images, "vllm")["id"], 209)
+        self.assertEqual(rent.resolve_image(images, "Python 3.12 maca 3.9.0.0")["id"], 206)
+        with self.assertRaises(api.MoarkError):
+            rent.resolve_image(images, "missing")
+        with self.assertRaises(api.MoarkError):
+            rent.resolve_image(images, "Python")
+
+    def test_resolve_product(self):
+        products = [self.PRODUCT, self.PRODUCT2]
+        self.assertEqual(rent.resolve_product(products, "148")["product_id"], 148)
+        self.assertEqual(
+            rent.resolve_product(products, "node02")["product_id"], 148
+        )
+        self.assertEqual(rent.resolve_product(products, "RTX 5090")["product_id"], 90)
+        with self.assertRaises(api.MoarkError):
+            rent.resolve_product(products, "node")
+        with self.assertRaises(api.MoarkError):
+            rent.resolve_product(products, "999")
+
+    def test_payg_funding_guard(self):
+        self.assertIsNotNone(rent.payg_funding_error(
+            self.PRODUCT, {"balance": 0}, []
+        ))
+        self.assertIsNone(rent.payg_funding_error(
+            self.PRODUCT, {"balance": 0}, [{"id": 1}]
+        ))
+        self.assertIsNone(rent.payg_funding_error(
+            self.PRODUCT, {"balance": 10}, []
+        ))
+        self.assertIsNone(rent.payg_funding_error(
+            self.PRODUCT, {"balance": 0}, None
+        ))
+        self.assertIsNone(rent.payg_funding_error(
+            self.PRODUCT, {"balance": 0, "credit_overview": {
+                "available_amount": 5}}, []
+        ))
+
+    def test_validate_and_payload(self):
+        image = {"id": 206}
+        payload = rent.build_rent_payload(
+            self.PRODUCT, image, gpu_num=1, billing="pay_as_you_go", quantity=5
+        )
+        self.assertEqual(payload, {
+            "product_id": 148, "image_id": 206, "gpu_num": 1,
+            "billing_type": "pay_as_you_go", "purchase_quantity": 1,
+            "service_type": "market",
+        })
+        timed = rent.build_rent_payload(
+            self.PRODUCT, image, gpu_num=1, billing="weekly", quantity=3
+        )
+        self.assertEqual(timed["billing_type"], "weekly")
+        self.assertEqual(timed["purchase_quantity"], 3)
+        self.assertEqual(rent.normalize_billing_type("pay-as-you-go"),
+                         "pay_as_you_go")
+        with self.assertRaises(api.MoarkError):
+            rent.normalize_billing_type("nope")
+        with self.assertRaises(api.MoarkError):
+            rent.validate_product(self.PRODUCT, 2)
+        with self.assertRaises(api.MoarkError):
+            rent.validate_product(self.PRODUCT2, 3)
+        self.assertEqual(rent.validate_product(self.PRODUCT2, 2), 2)
+        with self.assertRaises(api.MoarkError):
+            rent.validate_product({**self.PRODUCT, "gpu_idle": 0}, 1)
+        with self.assertRaises(api.MoarkError):
+            rent.build_rent_payload(self.PRODUCT, image, quantity=0)
+
+    def test_quote_and_create_flow_with_fake_client(self):
+        outer = self
+
+        class FakeBase:
+            cookie = "cookie"
+            base = "https://moark.com/api/base"
+            timeout = 30
+            calls = []
+
+            def request(self, method, path, query=None, body=None, raw=False):
+                self.calls.append((method, path, query, body))
+                if path == "/market/products":
+                    return {"total": 2, "items": [outer.PRODUCT, outer.PRODUCT2]}
+                if path == "/market/images":
+                    return outer.IMAGE_TREE
+                raise api.MoarkError(f"unexpected {method} {path}", 2)
+
+        class FakePay:
+            cookie = "cookie"
+            base = "https://moark.com/api/pay"
+            timeout = 30
+
+            def __init__(self):
+                self.calls = []
+                self.responses = {
+                    ("POST", "/ns/order/price"): {
+                        "origin_amount": 0, "amount": 84.0, "price": 84.0,
+                        "available_balance": 0.0, "coupon_amount": 0,
+                    },
+                    ("POST", "/ns/orders"): {"ident": "ORDER1", "status": "pending"},
+                    ("GET", "/ns/order"): {
+                        "ident": "ORDER1", "status": "pending",
+                        "resource": 42, "props": {"instance_ident": "INST1"},
+                    },
+                }
+
+            def request(self, method, path, query=None, body=None, raw=False):
+                self.calls.append((method, path, query, body))
+                value = self.responses.get((method, path))
+                if value is None:
+                    raise api.MoarkError(f"unexpected {method} {path}", 2)
+                return value
+
+        base = FakeBase()
+        pay = FakePay()
+        original_build = rent.build_client
+        original_pay = rent.pay_client_for
+        rent.build_client = lambda args: (base, {"namespace": "ns"}, "fake")
+        rent.pay_client_for = lambda client, ns: pay
+        try:
+            args = self.parser_args([
+                "rent", "quote", "148", "--namespace", "ns",
+                "--billing", "daily", "--quantity", "2", "--json",
+            ])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rent.cmd_rent(args)
+            out = json.loads(buf.getvalue())
+            self.assertEqual(out["request"], {
+                "product_id": 148, "image_id": 206, "gpu_num": 1,
+                "billing_type": "daily", "purchase_quantity": 2,
+                "service_type": "market",
+            })
+            self.assertEqual(out["price"]["price"], 84.0)
+            self.assertTrue(any(
+                call[0] == "POST" and call[1] == "/ns/order/price"
+                for call in pay.calls
+            ))
+            self.assertFalse(any(
+                call[0] == "POST" and call[1] == "/ns/orders"
+                for call in pay.calls
+            ))
+
+            pay.calls.clear()
+            args = self.parser_args([
+                "rent", "148", "--namespace", "ns", "-y", "--json",
+            ])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rent.cmd_rent(args)
+            out = json.loads(buf.getvalue())
+            self.assertEqual(out["order_ident"], "ORDER1")
+            self.assertEqual(out["status"], "pending")
+            self.assertTrue(out["pay_url"].endswith(
+                "/ns/dashboard/billing/orders/ORDER1/pay"
+            ))
+            create_call = next(
+                call for call in pay.calls
+                if call[0] == "POST" and call[1] == "/ns/orders"
+            )
+            self.assertEqual(create_call[3], {
+                "product_id": 148, "image_id": 206, "gpu_num": 1,
+                "billing_type": "pay_as_you_go", "purchase_quantity": 1,
+                "service_type": "market",
+            })
+
+            pay.responses[("POST", "/ns/orders")] = {
+                "ident": "ORDER2", "status": "paid",
+            }
+            pay.responses[("GET", "/ns/order")] = {
+                "ident": "ORDER2", "status": "paid", "resource": 77,
+                "props": {"instance_ident": "INST2"},
+            }
+            original_wait = rent.list_instances
+            rent.list_instances = lambda client, ns: [{
+                "id": 77, "ident": "INST2", "status": "running",
+                "gpu_model": "RTX 5090", "gpu_num": 1,
+            }]
+            try:
+                args = self.parser_args([
+                    "rent", "148", "--namespace", "ns", "-y", "--wait",
+                    "-t", "0", "--json",
+                ])
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rent.cmd_rent(args)
+                out = json.loads(buf.getvalue())
+                self.assertEqual(out["status"], "paid")
+                self.assertTrue(out["waited"])
+                self.assertFalse(out["wait_timed_out"])
+                self.assertEqual(out["instance"]["ident"], "INST2")
+            finally:
+                rent.list_instances = original_wait
+
+            pay.calls.clear()
+            args = self.parser_args([
+                "rent", "images", "148", "--namespace", "ns", "--json",
+            ])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rent.cmd_rent(args)
+            self.assertEqual([item["id"] for item in json.loads(buf.getvalue())],
+                             [206, 209])
+        finally:
+            rent.build_client = original_build
+            rent.pay_client_for = original_pay
 
 
 class OrgFakeClient:

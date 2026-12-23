@@ -29,6 +29,7 @@ import moark_market as market  # noqa: E402
 import moark_model_hub as model_hub  # noqa: E402
 import moark_models as models  # noqa: E402
 import moark_orders as orders  # noqa: E402
+import moark_rent as rent  # noqa: E402
 import moark_ssh as sshmod  # noqa: E402
 import moark_teams as teems  # noqa: E402
 import moark_tokens as tokens  # noqa: E402
@@ -97,6 +98,24 @@ def build_parser():
     p.add_argument("--model", help="filter by model substring")
     p.add_argument("--available", action="store_true", help="only machines with idle GPUs")
     p.add_argument("--machines", action="store_true", help="list per-machine products")
+
+    p = cmd("rent", rent.cmd_rent,
+            "order a compute-market GPU instance (租卡/下单)", ("buy", "rental"))
+    p.add_argument("rent_args", nargs="*",
+                   help="<product> | images <product> | quote <product>")
+    p.add_argument("--image", help="image id or keyword (default: first image)")
+    p.add_argument("--gpu-num", type=int, default=1, help="GPU count (default 1)")
+    p.add_argument("--billing", default="pay_as_you_go",
+                   help="pay_as_you_go|daily|weekly|monthly (default pay_as_you_go)")
+    p.add_argument("--quantity", type=int, default=1,
+                   help="billing units for daily/weekly/monthly (default 1)")
+    p.add_argument("--quote", "--dry-run", dest="quote", action="store_true",
+                   help="show the price quote without creating the order")
+    p.add_argument("-w", "--wait", action="store_true",
+                   help="after a paid order, wait for the instance to appear")
+    p.add_argument("-t", "--wait-timeout", type=int, default=180)
+    p.add_argument("-y", "--yes", action="store_true",
+                   help="skip the order confirmation")
 
     p = cmd("balance", market.cmd_balance, "show compute/wallet balance", ("wallet", "bal"))
     p.add_argument("--no-coupons", action="store_true", help="hide compute coupon breakdown")

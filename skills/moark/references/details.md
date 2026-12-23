@@ -122,6 +122,8 @@ All paths are under `/api/base`; namespace = `{ns}`.
 | POST/DELETE `.../subscription` | create/cancel timed GPU reservation |
 | GET `/market/gpus` | GPU model catalog (`gpu_model`, `vendor_label`, `vram`, `cpu`) |
 | GET `/market/products` | machine products (`page`, `size`; default 10, total ~90) |
+| GET `/market/product/{product_id}` | one machine product (fresh `gpu_idle`, prices, `product_type`) |
+| GET `/market/images` | image tree (`vendor`, `region`) used when renting |
 | GET `/market/machines/gpus` | catalog with vendor logos |
 | GET `/market/vendors`, `/market/zones` | vendor / zone labels |
 | GET `/market/{ns}/instances/claw-url` | claw/open URL |
@@ -129,7 +131,8 @@ All paths are under `/api/base`; namespace = `{ns}`.
 | GET `/api/pay/{ns}/wallet` | 算力余额 `coupon_compute_balance`, `balance`, coupons, credit |
 | GET `/api/pay/{ns}/asset-overview` | balances + compute/cash coupon breakdown |
 | GET `/api/pay/{ns}/credit` | credit overview |
-| GET `/api/pay/{ns}/coupons?status=...&size=...` | coupons list |
+| GET `/api/pay/{ns}/coupons?status=...&size=...` | coupons list; compute coupons carry `ident`, `vendor`, `region` |
+| GET `/api/pay/{ns}/coupon/scope?ident=` | `{coupon_scope, vendor, region, hosts}` restriction for one coupon |
 | GET `/api/pay/{ns}/services?type=serverless&status=1&size=1000&available_only=true&include_discount_details=true` | available inference models, tags, `operation_summary` pricing, `discount_summary`, `total_calls` |
 | GET `/api/base/tags?category_slugs=serverless-service` | model category tabs (`id`, `slug`, `name`, `sort_order`) |
 | GET `/api/base/tags?category_slugs=billing-unit` | billing unit tags (`0` = 次, `1216` = 百万Token, `1264` = 秒, ...) |
@@ -145,13 +148,25 @@ All paths are under `/api/base`; namespace = `{ns}`.
 | GET `/api/pay/{ns}/users/me/service/operations` | model catalogue with operations (`id`, `name`, `unit_tag`, `price`) — used to resolve log filters by name |
 | GET `/api/pay/{ns}/orders` | order list (`status`, `service_types`, `name`, `resource`, `creator`, `page`, `size`) |
 | GET `/api/pay/{ns}/order?ident=` | one order incl. `price_detail` |
+| POST `/api/pay/{ns}/order/price` | compute-market price quote (same body as order create) |
+| POST `/api/pay/{ns}/orders` | create a compute-market order -> `{ident, status}` |
+| POST `/api/pay/{ns}/order?ident=...&type=...` | select payment (alipay/wepay/stripe) |
 
 The wallet and model-catalog APIs live on `/api/pay` (not `/api/base`);
 `moark balance` / `moark models` swap the base automatically. Balance fields
 from `/wallet`: `balance` = cash, `coupon_compute_balance` = 算力余额 (sum of
 compute coupons), `coupon_cash_balance` = cash coupons, `credit_overview` =
 credit line, and `/asset-overview` lists individual coupons with `balance`
-and `expired_at`.
+and `expired_at`. `/coupons` adds each coupon's `ident`, `vendor`, `region`
+and `remark`; `/coupon/scope?ident=` returns the authoritative restriction
+`{coupon_scope, vendor, region, hosts}` (comma-separated vendor/region codes
+and a host list; `coupon_scope: false` means unrestricted). A compute coupon
+only funds orders whose product `vendor`, `region` and `machine_ident` all
+match the scope — for example one C550 coupon may cover only
+`gitee-xili-arm-vms / xili-metax-node03` while other C550 clusters
+(`metax-vms-ygf / cloud-factory-metax-c550-node0x`) need a different coupon.
+`moark balance` prints this scope; `moark rent` lists covering coupons and
+blocks a pay-as-you-go order when none match and cash balance is 0.
 
 `/services` powers `moark models`: drop `available_only` to also see models
 with no callable operations (207 rows / 233 total vs 182 available). The
@@ -220,9 +235,25 @@ full key. Fields: `id`, `name`, `type`, `token`, `perm`, `status`,
   `order?ident=` adds `price_detail` (`origin_amount`, `amount`, `price`,
   `balance`, `available_balance`, `coupon_amount`, `cash_coupon_amount`,
   `compute_coupon_amount`, `discount_coupon_amount`, `coupons`).
+- Compute-market rent flow (`moark rent`): resolve product from `/market/products`
+  (or `.gpus --machines`), images from `/market/images?vendor=&region=` (flatten
+  the label tree; each leaf carries `image.id`), then use the same payload for
+  `POST /api/pay/{ns}/order/price` and `POST /api/pay/{ns}/orders`:
+  `{product_id, image_id, gpu_num, billing_type, purchase_quantity, service_type: "market"}`.
+  `billing_type` is `pay_as_you_go` (default, `purchase_quantity` fixed to 1,
+  upfront `price` = 0 and bills hourly from compute coupons/balance),
+  `daily`, `weekly`, or `monthly` (unit price from `day_price`/`week_price`/
+  `month_price`; `purchase_quantity` = number of days/weeks/months). The UI
+  forces `gpu_num=1` for `virtual_gpu` products and caps it at `gpu_idle`.
+  A zero-upfront order is returned `paid` immediately and provisions an instance
+  asynchronously (order detail `props.instance_ident` / `resource`); a prepaid
+  order with `price > 0` returns `pending` and must be paid via the dashboard
+  URL `https://moark.com/{ns}/dashboard/billing/orders/{ident}/pay` (3rd-party
+  alipay/wepay/stripe through `POST /{ns}/order?ident=&type=`). `moark rent`
+  prints that URL; `--wait` polls the instance list for the paid order.
 - Pay-api endpoints also exist but are not wired into the CLI yet:
   `/consumption` detail + `/consumption/summary` (`[{service_type, amount}]`),
-  `/invoice` (currently empty for this account), and `orderCancel`.
+  `/invoice` (currently empty for this account), and `orderCancel`/`orderSelectPay`.
 
 Instance JSON fields: `id` (numeric id used in action URLs), `ident` (human
 string), `status`, `gpu_model`, `gpu_num`, `gpu_idle`, `vram`, `cpu_num`,
@@ -440,18 +471,28 @@ Never assume NVIDIA.
 
 ## Workflows
 
-**Training:** `moark jlab <id> put ./train.py /data/train.py`, then
-`moark jlab <id> sh 'python /data/train.py'`. Long jobs:
-`moark jlab <id> sh 'nohup python /data/train.py > /data/train.log 2>&1 &'`,
-then `moark jlab <id> sh 'tail -n 50 /data/train.log'`.
+Prefer SSH for in-instance commands and transfers; it avoids the per-command
+Jupyter kernel session and streams output. Use `jlab`/`exec` only as a fallback
+(no `sshpass`/key, no cookie for password provisioning, or needing Jupyter's
+kernel/job/JSON APIs).
+
+**Training:** copy the script over SSH (`scp`/`rsync` using the printed
+`ssh_props` endpoint and saved password), then
+`moark ssh <id> -- 'python /data/train.py'`. Long jobs:
+`moark ssh <id> -- 'nohup python /data/train.py > /data/train.log 2>&1 &'`,
+then `moark ssh <id> -- 'tail -n 50 /data/train.log'`. Fallback:
+`moark jlab <id> put ./train.py /data/train.py` +
+`moark jlab <id> sh '...'`.
 
 **Model server:** start vLLM with nohup, poll the log, then expose it with
 `moark tunnel <id> --port 8188 -b` (or publish port 8188 when enabled).
 `moark tunnel` auto-provisions the SSH password if needed; check the log path
 printed on start, and stop it with `moark tunnels kill <id>`.
 
-**Files:** text/binary are detected automatically; `put` creates remote parent
-directories and `get` creates local ones.
+**Files:** prefer `scp`/`sftp`/`rsync` over SSH; for the `jlab` fallback,
+text/binary are detected automatically and `put` creates remote parent
+directories while `get` creates local ones (whole-file JSON/base64, slower for
+large files).
 
 ## Standalone jlab.py
 

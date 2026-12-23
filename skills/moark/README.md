@@ -30,6 +30,7 @@ orders, and organization/team administration.
 ## 产品价值
 
 - **少切换**：算力、JupyterLab、SSH、模型、数据、训练、账单和团队管理集中在一个入口。
+- **SSH 优先**：实例内执行命令、查看日志、传输文件优先走 SSH（更低延迟、实时流式输出），Jupyter `exec`/`jlab` 作为无法配置 SSH 时的回退。
 - **少等待**：开机、停止、重启可以批量执行并等待结果，不必逐台盯控制台。
 - **少丢结果**：长任务在远端持续运行，断线后可继续查看状态、日志和产物。
 - **少操心凭据**：连接信息自动识别，凭据保存在本机，输出默认脱敏。
@@ -152,20 +153,25 @@ session token, so requests keep the browser's anti-bot context.
 # Instances, GPUs and wallet
 moark instances [--wide] [--status running] [--json]
 moark gpus [--available] [--machines] [--model 5090]
-moark balance
+moark rent images 148                                   # image ids for a product
+moark rent quote 148 --image 206                        # price only, no order
+moark rent 148 --image 206 -y --wait                    # order (pay-as-you-go) + wait
+moark rent 148 --billing daily --quantity 1             # prepaid order + pay URL
+moark balance                                           # includes coupon vendor/region/host scope
 moark show <ident>
 moark start <ident> | stop <ident> | reboot <ident> | rm <ident> -y
 moark alias set dev <ident> && moark start dev --wait   # alias + wait
 moark start --all --json | stop --all --wait             # multi-target receipts
 moark self-test [--deep]                                 # read-only preflight
 
-# SSH and tunnels (auto-generated password when missing)
+# SSH and tunnels (preferred for commands/files; auto password when missing)
 moark ssh <ident>
 moark ssh <ident> -- nvidia-smi
+moark passwd <ident> --show          # for scp/rsync/sftp over ssh
 moark tunnel <ident> --port 8188 -b
 moark tunnels | tunnels kill <ident|pid|all>
 
-# JupyterLab and files
+# JupyterLab and files (fallback when SSH cannot be provisioned)
 moark jupyter <ident>
 moark jlab <ident> doctor | self-test --json
 moark jlab <ident> ls /data | stat /data/train.py | mkdir /data/checkpoints
@@ -212,8 +218,10 @@ moark teems quota | teems settings | teems invite
 
 `ident` accepts the full ident, an id, or a unique prefix. Every command
 accepts `--json`; auth/API errors exit 2 and remote execution errors exit 3.
-Full command reference and API constraints: [`SKILL.md`](SKILL.md) and
-[`references/details.md`](references/details.md).
+`moark rent` places a compute-market order (`--quote` only previews price;
+`-y` confirms; `--wait` waits for a paid instance to appear; prepaid orders
+print a dashboard payment URL). Full command reference and API constraints:
+[`SKILL.md`](SKILL.md) and [`references/details.md`](references/details.md).
 
 ## Safety and privacy
 

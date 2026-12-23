@@ -2,13 +2,13 @@
   "name": "moark",
   "version": "0.1.0",
   "status": "public-release-candidate",
-  "description": "Operate moark.com compute instances, JupyterLab/SSH, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
+  "description": "Operate moark.com compute instances, JupyterLab/SSH, GPU rental orders, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
   "entrypoint": "scripts/moark.py",
   "skill": "SKILL.md",
   "readme": "README.md",
   "license": "LICENSE",
   "commands": [
-    "instances", "show", "gpus", "balance", "models", "datasets",
+    "instances", "show", "gpus", "rent", "balance", "models", "datasets",
     "training", "workflows", "tokens", "usage", "logs", "orders",
     "teems", "start", "stop", "reboot", "rm", "passwd", "ports",
     "jupyter", "ssh", "tunnel", "tunnels", "claw", "jlab",
@@ -40,7 +40,7 @@
   },
   "tests": {
     "command": "python3 -m unittest discover -s tests",
-    "count": 136,
+    "count": 142,
     "offline": true
   },
   "limitations": [

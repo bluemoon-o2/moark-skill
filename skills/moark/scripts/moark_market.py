@@ -222,6 +222,105 @@ def pay_base_for(base):
     return f"{parsed.scheme}://{parsed.netloc}/api/pay"
 
 
+def _split_list(value):
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [part.strip() for part in str(value or "").split(",") if part.strip()]
+
+
+def _strip_region_label(value):
+    return str(value).split("(", 1)[0].strip()
+
+
+def coupon_scope(client, ns, coupon):
+    """Fetch /coupon/scope for one coupon (needs its ident)."""
+    ident = coupon.get("ident")
+    if not ident:
+        return None
+    try:
+        scope = client.request(
+            "GET", f"/{ns}/coupon/scope", query={"ident": ident}
+        )
+    except MoarkError:
+        return None
+    return scope if isinstance(scope, dict) else None
+
+
+def enrich_coupons(pay, ns, coupons):
+    """Attach coupon ident/vendor/region and /coupon/scope details."""
+    listing = []
+    try:
+        data = pay.request("GET", f"/{ns}/coupons", query={"size": 100})
+        listing = data.get("items") if isinstance(data, dict) else (data or [])
+    except MoarkError:
+        listing = []
+    by_id = {}
+    for item in listing or []:
+        if isinstance(item, dict) and item.get("id") is not None:
+            by_id[str(item.get("id"))] = item
+    enriched = []
+    for row in coupons or []:
+        merged = dict(by_id.get(str(row.get("id")), {}))
+        merged.update({key: value for key, value in row.items() if value is not None})
+        scope = coupon_scope(pay, ns, merged)
+        if scope is not None:
+            merged["scope"] = scope
+        enriched.append(merged)
+    return enriched
+
+
+def coupon_matches_product(coupon, product):
+    """True when the coupon's vendor/region/host scope covers the product."""
+    scope = coupon.get("scope") or {}
+    if scope.get("coupon_scope") is False:
+        return True
+    if scope:
+        vendors = [item.lower() for item in _split_list(scope.get("vendor"))]
+        regions = [_strip_region_label(item) for item in _split_list(scope.get("region"))]
+        hosts = _split_list(scope.get("hosts"))
+    else:
+        vendors = []
+        regions = [
+            _strip_region_label(item)
+            for item in _split_list(coupon.get("region"))
+        ]
+        hosts = []
+    if vendors:
+        vendor = str(product.get("vendor") or "").lower()
+        if vendor not in vendors:
+            return False
+    if regions:
+        region = str(product.get("region") or "")
+        if region not in regions:
+            return False
+    if hosts:
+        host = str(product.get("machine_ident") or product.get("ident") or "")
+        if host not in hosts:
+            return False
+    return True
+
+
+def coupon_scope_text(coupon, hosts_limit=8):
+    scope = coupon.get("scope") or {}
+    if scope.get("coupon_scope") is False:
+        return "all vendors/regions"
+    vendor = scope.get("vendor") or coupon.get("vendor") or ""
+    region = scope.get("region") or coupon.get("region") or ""
+    hosts = scope.get("hosts") or []
+    parts = []
+    if vendor:
+        parts.append(f"vendor={vendor}")
+    if region:
+        parts.append(f"region={region}")
+    if hosts:
+        shown = ", ".join(str(item) for item in hosts[:hosts_limit])
+        rest = len(hosts) - hosts_limit
+        if rest > 0:
+            shown += f", ... (+{rest} more)"
+        parts.append(f"hosts={shown}")
+    return "  ".join(parts) or "all vendors/regions"
+
+
 def cmd_balance(args):
     client, cfg, _source = build_client(args)
     ns = namespace_of(args, cfg, client)
@@ -232,9 +331,16 @@ def cmd_balance(args):
         assets = pay.request("GET", f"/{ns}/asset-overview")
     except MoarkError:
         assets = None
+    coupons = (assets or {}).get("compute_coupons") or []
+    coupon_details = enrich_coupons(pay, ns, coupons) if coupons else []
     if args.json:
         print(json.dumps(
-            {"namespace": ns, "wallet": wallet, "asset_overview": assets},
+            {
+                "namespace": ns,
+                "wallet": wallet,
+                "asset_overview": assets,
+                "coupons": coupon_details,
+            },
             ensure_ascii=False, indent=2,
         ))
         return
@@ -270,7 +376,7 @@ def cmd_balance(args):
         cols = [("COUPON", 10, False), ("BALANCE", 10, True),
                 ("EXPIRES", 20, False)]
         print("  ".join(pad(n, w, r) for n, w, r in cols).rstrip())
-        for coupon in coupons:
+        for coupon in coupon_details:
             vals = [
                 f"#{coupon.get('id', '-')}",
                 _money(coupon.get("balance")),
@@ -279,3 +385,4 @@ def cmd_balance(args):
             print("  ".join(
                 pad(v, w, r) for v, (_, w, r) in zip(vals, cols)
             ).rstrip())
+            print("  " + coupon_scope_text(coupon))

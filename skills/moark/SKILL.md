@@ -1,6 +1,6 @@
 ---
 name: moark
-description: Operate 模力方舟 (moark.com) compute instances and their JupyterLab. Use for any mention of moark / 模力方舟 / /vm-.../lab URLs, or requests to list, start, stop, reboot, destroy GPU/CPU instances, show SSH/Jupyter access, open SSH tunnels or port forwards, publish ports, auto-generate SSH passwords, run code or shell commands on an instance, upload/download files, check nvidia-smi/mx-smi/npu-smi, list available GPUs and prices, list available inference models and per-token pricing, check compute/wallet balance, manage API tokens, check inference usage stats/logs and billing orders, manage model hub and datasets, fine-tune models (training tasks, checkpoints), manage API pipelines (workflows), manage organization namespaces, teams, members, roles, quotas and invite links, or advance the compute dashboard (moark.com/<ns>/dashboard/compute/instances). Prefer this over ad-hoc curl or debugging SSH.
+description: Operate 模力方舟 (moark.com) compute instances and their JupyterLab. Use for any mention of moark / 模力方舟 / /vm-.../lab URLs, or requests to list, start, stop, reboot, destroy GPU/CPU instances, order/rent a GPU instance (下单租卡/租用算力/创建订单), show SSH/Jupyter access, open SSH tunnels or port forwards, publish ports, auto-generate SSH passwords, run code or shell commands on an instance, upload/download files, check nvidia-smi/mx-smi/npu-smi, list available GPUs and prices, list available inference models and per-token pricing, check compute/wallet balance, manage API tokens, check inference usage stats/logs and billing orders, manage model hub and datasets, fine-tune models (training tasks, checkpoints), manage API pipelines (workflows), manage organization namespaces, teams, members, roles, quotas and invite links, or advance the compute dashboard (moark.com/<ns>/dashboard/compute/instances). Use the moark CLI instead of ad-hoc curl; for commands and file transfers inside an instance, prefer `moark ssh` first and fall back to `moark exec`/`jlab` only when SSH cannot be set up.
 ---
 
 # Moark
@@ -29,10 +29,34 @@ not just the session token, so requests keep the browser's anti-bot context.
 `Authorization: Bearer <token>` and covers: `instances`/`ls`, `show`, `start`,
 `stop`, `reboot`, `ssh` metadata, `jupyter`, `jlab`/`exec`/`py` (via the
 OpenAPI `jupyter-token` action). Everything else (ports, password, rm, gpus,
-balance, models, datasets, training, workflows, tokens, usage, logs, orders,
+rent, balance, models, datasets, training, workflows, tokens, usage, logs, orders,
 teems) requires the session cookie; when both are present the CLI uses the
 access token for supported operations and falls back to the cookie for the
 rest. `MOARK_MUTATION_DELAY` (default 0.6s) paces both paths.
+
+## Execution preference: SSH first
+
+For anything that runs **inside** an instance, prefer SSH over Jupyter
+(`jlab`/`exec`/`py`):
+
+- **Shell commands, logs, GPU checks, training, vLLM**: `moark ssh <ident> -- '<cmd>'`.
+  It is much faster and lighter than `exec` (no per-command Jupyter kernel
+  session spin-up/teardown), streams output as it happens, and supports a real
+  TTY with `--shell` for interactive tools. Wrap long jobs in `nohup ... > log
+  2>&1 &` (or `tmux`) and poll the log with subsequent `moark ssh` calls.
+- **Files**: prefer the SSH path. Use `moark ssh <ident>` to print the endpoint
+  (`ssh_user@ssh_host -p ssh_port`) and `moark passwd <ident> --show` for the
+  saved password, then run `scp`, `sftp` or `rsync` with `sshpass -e` (or
+  `--identity`). Avoid `jlab put/get` for large files: it goes through
+  JSON/base64 and buffers the whole file in memory.
+- **Fall back to `moark exec` / `jlab` only when SSH is not available**:
+  no `sshpass` and no key, only an OpenAPI access token with no saved SSH
+  password (password provisioning needs a session cookie), or you specifically
+  need the structured `--json` envelope, Python-kernel execution (`moark py`),
+  or the Jupyter job/terminal API. `exec` is functional but slower and buffers
+  output.
+- Interactive/long-lived sessions and port forwarding still use SSH:
+  `moark ssh <ident> --shell`, `moark tunnel`.
 
 ## Instances
 
@@ -44,7 +68,7 @@ moark gpus                        # GPU models, idle/total, price
 moark gpus --available            # only models with idle GPUs
 moark gpus --machines             # per-machine rows (region, product id)
 moark gpus --model 5090 --type gpu # --type cpu / all, --json
-moark balance                     # 算力余额, cash, coupons (+expiry)
+moark balance                     # 算力余额, cash, coupons (+scope/expiry)
 moark models                      # available models + pricing, top 30 by calls
 moark models --categories         # model categories and counts
 moark models --category text-generation --sort price-low --all
@@ -62,6 +86,40 @@ moark ports <ident>               # list; `ports <ident> add 8188` / `rm 8188`
 
 `ident` accepts the full ident, an id, or a unique prefix. `start` refuses when
 idle GPUs are insufficient unless `--no-gpu` (CPU container) or `--force` is used.
+
+## Rent a GPU (下单租卡)
+
+```bash
+moark gpus --machines --available           # find product_id / machine_ident
+moark rent images 148                       # image ids for that product
+moark rent quote 148 --image 206            # price preview only (no order)
+moark rent 148 --image 206 -y --wait        # pay-as-you-go order + wait for instance
+moark rent 148 --billing daily --quantity 1 # prepaid: creates pending order + pay URL
+moark rent 148 --quote --image "vllm"       # --quote/--dry-run = read-only price
+```
+
+`moark rent <product>` creates a compute-market order with
+`product_id`, `image_id`, `gpu_num` (default 1, up to `gpu_idle`), `billing_type`
+(`pay_as_you_go` default, or `daily`/`weekly`/`monthly`) and
+`purchase_quantity` (forced to 1 for `pay_as_you_go`). The product can be a
+`product_id`, `machine_ident` (or unique substring), or a unique GPU model name.
+`--image` accepts an image id or keyword and defaults to the first available
+image; `moark rent images <product>` lists ids. `--quote`/`--dry-run` (or
+`moark rent quote ...`) only calls the price endpoint and never creates an order.
+
+`pay_as_you_go` has ¥0 upfront and bills hourly from compute balance (check
+`moark balance` first; it prints each compute coupon's `vendor` / `region` /
+`hosts` scope from `/coupon/scope`). `moark rent quote` lists the active coupons
+that cover the chosen product and refuses a pay-as-you-go order before calling
+the server when no coupon covers it and cash balance is ¥0 (pick a covered
+machine/region instead of assuming all C550 clusters share a coupon). A paid
+order can use `--wait` to poll until the instance appears, then
+`moark show <ident>` / `moark ssh <ident>`. Prepaid
+(`daily`/`weekly`/`monthly`) orders may be covered by a compute coupon (`price`
+becomes ¥0) or left `pending` when the upfront price is above ¥0; pay pending
+orders through the dashboard URL printed by the CLI. Order
+creation is a paid mutation: it needs `-y/--yes` (interactive confirmation in a
+TTY otherwise) and a session cookie (the OpenAPI token cannot rent).
 
 ## SSH and tunnels
 
@@ -85,7 +143,10 @@ Override with `--password`, `MOARK_SSH_PASSWORD`, or use `--identity <key>`.
 Password auth requires `sshpass` (`apt install sshpass`); without it, use a key.
 `<ident>` in the snippets is the instance ident (full, id, or unique prefix).
 
-## Jupyter
+## Jupyter (fallback when SSH is unavailable)
+
+Prefer `moark ssh` for command execution and file transfer; use these when SSH
+cannot be provisioned or when you need Jupyter kernel/job APIs or `--json`.
 
 ```bash
 moark jupyter <ident>                 # full /lab?token=... URL
