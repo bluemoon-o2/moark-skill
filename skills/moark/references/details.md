@@ -44,7 +44,8 @@ official compute API contract):
   it to `ident`), `status`, `gpu_model`, `gpu_num`, `billing_type`,
   `created_at`, `updated_at`, `started_at`, `stopped_at`, `ssh_props`.
 - `POST /compute/instances/start?ids=<id>&with_gpu=true|false`
-- `POST /compute/instances/shutdown?ids=<id>`
+- `POST /compute/instances/shutdown?ids=<id>` (shutdown/关机: releases compute,
+  keeps disks ~36h; resume with start)
 - `POST /compute/instances/reboot?ids=<id>`
 - `GET /compute/instances/jupyter-token?ids=<id>` (route recognized; returns a
   structured `success:false` error while the instance is stopped; success
@@ -109,9 +110,9 @@ All paths are under `/api/base`; namespace = `{ns}`.
 | GET `/market/{ns}/instances/{id}` | (not used; CLI filters the list) |
 | POST `/market/{ns}/instances/{id}/start-with-gpu` | power on with GPUs |
 | POST `/market/{ns}/instances/{id}/start-without-gpu` | CPU-only start |
-| POST `/market/{ns}/instances/{id}/shutdown` | power off |
+| POST `/market/{ns}/instances/{id}/shutdown` | power off / shutdown (关机; disks kept ~36h, no compute billing) |
 | POST `/market/{ns}/instances/{id}/reboot` | reboot |
-| DELETE `/market/{ns}/instances/{id}` | destroy (disks wiped) |
+| DELETE `/market/{ns}/instances/{id}` | destroy (销毁, irreversible; disks wiped) |
 | PATCH `/market/{ns}/instances/{id}/password` | body `{"password": "..."}` |
 | PATCH `/market/{ns}/instances/{id}/image` | body `{"image_id": N}` |
 | GET `/market/{ns}/instances/{id}/jupyter-token` | plain-text token |
@@ -264,6 +265,11 @@ string), `status`, `gpu_model`, `gpu_num`, `gpu_idle`, `vram`, `cpu_num`,
 `jupyter_host`, `jupyter_port`, `jupyter_token`.
 
 Statuses seen: `running`, `stopped`, `pending`, `restarting`, `failed`.
+`stopped_at` (ms) anchors the shutdown retention window: the dashboard resets
+it on shutdown (`reset-shutdown`), keeps the instance's disks for ~36h, then
+auto-releases it. `moark stop` (`shutdown`) is the non-destructive power-off;
+`moark rm` (`destroy`) wipes disks permanently. `moark show` prints the
+`retained` estimate for stopped instances.
 `gpu_idle < gpu_num` means starting with GPUs may fail; start CPU-only instead.
 
 `/market/products` powers `moark gpus`: each item is a machine (`product_id`,

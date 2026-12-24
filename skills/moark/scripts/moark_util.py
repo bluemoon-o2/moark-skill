@@ -10,6 +10,7 @@ DEFAULT_ACCESS_BASE = "https://api.moark.com/v1"
 DEFAULT_CONFIG = os.path.expanduser(
     os.environ.get("MOARK_CONFIG", "~/.config/moark/config.json")
 )
+SHUTDOWN_RETENTION_HOURS = 36
 
 
 def disp_width(text):
@@ -98,6 +99,23 @@ def expiry_text(inst):
     except (TypeError, ValueError, OSError):
         pass
     return text
+
+
+def shutdown_retention_text(inst, hours=SHUTDOWN_RETENTION_HOURS):
+    """Describe the disk-retention window of a shut-down instance."""
+    if not isinstance(inst, dict) or inst.get("status") != "stopped":
+        return "-"
+    try:
+        stopped = float(inst.get("stopped_at"))
+    except (TypeError, ValueError):
+        return "-"
+    if stopped <= 0:
+        return "-"
+    release = stopped + float(hours) * 3600.0 * 1000.0
+    return (
+        f"auto-release ~{fmt_ms(release)} "
+        f"({hours}h after shutdown; `moark start` resumes)"
+    )
 
 
 def normalize_cookie(value):

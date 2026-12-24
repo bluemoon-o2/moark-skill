@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
@@ -86,6 +86,16 @@ class TestUtil(unittest.TestCase):
         self.assertEqual(util.human_duration(95), "1m")
         self.assertEqual(util.human_duration(3660), "1h1m")
         self.assertEqual(util.human_duration(90000), "1d1h")
+
+    def test_shutdown_retention_text(self):
+        self.assertEqual(util.shutdown_retention_text({"status": "running",
+                                                       "stopped_at": 1}), "-")
+        stopped = 1798080000000
+        text = util.shutdown_retention_text({"status": "stopped",
+                                             "stopped_at": stopped})
+        self.assertIn("auto-release", text)
+        self.assertIn("36h", text)
+        self.assertIn(util.fmt_ms(stopped + 36 * 3600 * 1000), text)
 
     def test_pad_counts_cjk_width(self):
         self.assertEqual(util.disp_width("曦云"), 4)
@@ -187,6 +197,213 @@ class TestApiHelpers(unittest.TestCase):
                 cookie, found = api.firefox_cookie()
         self.assertEqual(cookie, f"{util.SESSION_COOKIE}=XYZ")
         self.assertEqual(found, profile)
+
+
+class SessionLifecycleClient:
+    def __init__(self, instances):
+        self.cookie = "cookie=1"
+        self.token = None
+        self.base = "https://moark.com/api/base"
+        self.access_base = "https://api.moark.com/v1"
+        self.timeout = 30
+        self.instances = [dict(item) for item in instances]
+        self.calls = []
+
+    def request(self, method, path, query=None, body=None, raw=False):
+        self.calls.append((method, path, query, body))
+        if method == "GET" and path.endswith("/instances"):
+            return [dict(item) for item in self.instances]
+        if method == "POST" and path.endswith("/shutdown"):
+            target = path.rsplit("/", 2)[-2]
+            for item in self.instances:
+                if str(item.get("id")) == target:
+                    item["status"] = "stopped"
+                    item["stopped_at"] = 1798080000000
+            return {"success": True}
+        if method == "DELETE" and "/instances/" in path:
+            target = path.rsplit("/", 1)[-1]
+            self.instances = [
+                item for item in self.instances
+                if str(item.get("id")) != target
+            ]
+            return {"success": True}
+        return {}
+
+
+class TokenLifecycleClient:
+    def __init__(self, instance):
+        self.cookie = ""
+        self.token = "tok-test"
+        self.base = "https://moark.com/api/base"
+        self.access_base = "https://api.moark.com/v1"
+        self.timeout = 30
+        self.instance = dict(instance)
+        self.calls = []
+
+    def request(self, method, path, **kwargs):
+        raise AssertionError("session request used in access-only mode: " + path)
+
+    def openapi_request(self, method, path, query=None, body=None, raw=False):
+        self.calls.append((method, path, query, body))
+        if method == "GET" and path == "/compute/instances":
+            return [dict(self.instance)]
+        if method == "POST" and path == "/compute/instances/shutdown":
+            self.instance["status"] = "stopped"
+            return {"success": True}
+        return {"success": True}
+
+
+class TestLifecycle(unittest.TestCase):
+    def setUp(self):
+        import moark
+        self.moark = moark
+        self.old_started = int(time.time() * 1000) - 10 * 60 * 1000
+
+    def running_instance(self, **overrides):
+        item = dict(INSTANCE, status="running", started_at=self.old_started,
+                    stopped_at=None)
+        item.update(overrides)
+        return item
+
+    def run_with_client(self, argv, client, cfg=None):
+        original = cmds.build_client
+        cmds.build_client = lambda args: (
+            client, cfg if cfg is not None else {"namespace": "ns"}, "fake"
+        )
+        try:
+            args = self.moark.build_parser().parse_args(argv)
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                args.func(args)
+            return out.getvalue(), err.getvalue()
+        finally:
+            cmds.build_client = original
+
+    def test_stop_uses_shutdown_not_delete(self):
+        client = SessionLifecycleClient([self.running_instance()])
+        out, _err = self.run_with_client(
+            ["stop", "EXAMPLEINST0000001", "--namespace", "ns", "--json"],
+            client,
+        )
+        payload = json.loads(out)
+        receipt = payload["receipts"][0]
+        self.assertEqual(receipt["desired"], "stopped")
+        self.assertEqual(receipt["after"], "stopped")
+        self.assertTrue(receipt["settled"])
+        self.assertTrue(receipt["request_sent"])
+        self.assertIn("moark start", receipt["next_step"])
+        self.assertEqual(payload["settled_count"], 1)
+        posts = [c for c in client.calls if c[0] == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0][1], "/market/ns/instances/30578/shutdown")
+        self.assertFalse(any(c[0] == "DELETE" for c in client.calls))
+
+    def test_stop_plain_output_mentions_retained_disks(self):
+        client = SessionLifecycleClient([self.running_instance()])
+        out, _err = self.run_with_client(
+            ["stop", "EXA", "--namespace", "ns"], client
+        )
+        self.assertIn("disks kept ~36h", out)
+        self.assertIn("关机保留磁盘", out)
+        self.assertIn("settled=True", out)
+
+    def test_shutdown_and_off_aliases_dispatch_stop(self):
+        for alias in ("shutdown", "off", "poweroff"):
+            args = self.moark.build_parser().parse_args([alias, "ABC"])
+            self.assertIs(args.func, cmds.cmd_stop)
+        client = SessionLifecycleClient([self.running_instance()])
+        out, _err = self.run_with_client(
+            ["shutdown", "EXAMPLEINST0000001", "--namespace", "ns", "--wait",
+             "--json"],
+            client,
+        )
+        self.assertTrue(json.loads(out)["receipts"][0]["settled"])
+        self.assertEqual(
+            client.calls[-2][1] if len(client.calls) >= 2 else "",
+            "/market/ns/instances/30578/shutdown",
+        )
+
+    def test_stop_already_stopped_is_idempotent(self):
+        stopped = dict(INSTANCE, status="stopped", stopped_at=1798080000000)
+        client = SessionLifecycleClient([stopped])
+        out, _err = self.run_with_client(
+            ["stop", "EXA", "--namespace", "ns", "--json"], client
+        )
+        payload = json.loads(out)
+        self.assertTrue(payload["receipts"][0]["settled"])
+        self.assertFalse(payload["receipts"][0]["request_sent"])
+        self.assertFalse(any(c[0] == "POST" for c in client.calls))
+
+    def test_stop_recently_started_guard_and_force(self):
+        fresh = self.running_instance(started_at=int(time.time() * 1000))
+        client = SessionLifecycleClient([fresh])
+        with self.assertRaises(api.MoarkError) as ctx:
+            self.run_with_client(
+                ["stop", "EXA", "--namespace", "ns"], client
+            )
+        self.assertIn("less than 2 minutes ago", str(ctx.exception))
+        self.assertFalse(any(c[0] == "POST" for c in client.calls))
+
+        client = SessionLifecycleClient([fresh])
+        self.run_with_client(
+            ["stop", "EXA", "--namespace", "ns", "--force", "--json"], client
+        )
+        self.assertTrue(any(
+            c[0] == "POST" and c[1].endswith("/shutdown")
+            for c in client.calls
+        ))
+
+    def test_stop_via_openapi_token(self):
+        instance = dict(OPENAPI_INSTANCE, status="running")
+        client = TokenLifecycleClient(instance)
+        out, err = self.run_with_client(
+            ["stop", "EXAMPLEINST0000001", "--namespace", "ns", "--json"],
+            client,
+        )
+        # namespace_of is overridden by --namespace, so no /userinfo call.
+        self.assertEqual(err, "")
+        self.assertTrue(json.loads(out)["receipts"][0]["settled"])
+        shutdown_calls = [
+            c for c in client.calls
+            if c[0] == "POST" and c[1] == "/compute/instances/shutdown"
+        ]
+        self.assertEqual(len(shutdown_calls), 1)
+        self.assertEqual(shutdown_calls[0][2], {"ids": "EXAMPLEINST0000001"})
+        self.assertFalse(any(c[0] == "DELETE" for c in client.calls))
+
+    def test_rm_requires_confirmation_and_points_to_stop(self):
+        from unittest import mock
+
+        client = SessionLifecycleClient([self.running_instance()])
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            with self.assertRaises(api.MoarkError) as ctx:
+                self.run_with_client(
+                    ["rm", "EXA", "--namespace", "ns"], client
+                )
+        self.assertIn("moark stop EXAMPLEINST0000001", str(ctx.exception))
+        self.assertIn("36h", str(ctx.exception))
+        self.assertFalse(any(c[0] == "DELETE" for c in client.calls))
+
+        client = SessionLifecycleClient([self.running_instance()])
+        out, _err = self.run_with_client(
+            ["rm", "EXA", "--namespace", "ns", "-y"], client
+        )
+        self.assertIn("destroy requested (disks wiped)", out)
+        self.assertTrue(any(
+            c[0] == "DELETE" and c[1] == "/market/ns/instances/30578"
+            for c in client.calls
+        ))
+
+    def test_show_stopped_instance_prints_retention(self):
+        stopped = dict(INSTANCE, status="stopped", stopped_at=1798080000000)
+        client = SessionLifecycleClient([stopped])
+        out, _err = self.run_with_client(
+            ["show", "EXAMPLEINST0000001", "--namespace", "ns"], client
+        )
+        self.assertIn("retained", out)
+        self.assertIn("auto-release", out)
+        self.assertIn("36h", out)
 
 
 class TestRender(unittest.TestCase):
@@ -2103,6 +2320,11 @@ class TestParser(unittest.TestCase):
     def test_stop_force_flag(self):
         args = self.moark.build_parser().parse_args(["stop", "ABC", "--force"])
         self.assertTrue(args.force)
+
+    def test_shutdown_alias_parser(self):
+        args = self.moark.build_parser().parse_args(["shutdown", "ABC"])
+        self.assertIs(args.func, cmds.cmd_stop)
+        self.assertEqual(args.ident, "ABC")
 
     def test_ssh_remainder_after_dashdash(self):
         args = self.moark.build_parser().parse_args(

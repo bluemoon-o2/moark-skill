@@ -12,9 +12,10 @@ datasets, fine-tuning tasks, API workflows, API tokens, usage, logs, billing
 orders, and organization/team administration.
 
 > **中文简介**：这是 moark.com 控制台的命令行 Skill，覆盖实例/GPU/余额、
-> JupyterLab 与 SSH 隧道、模型与数据集市场、模型微调、API 流水线、Token、
-> 用量、日志、订单以及组织/团队管理。它与 agent skill 入口
-> [`SKILL.md`](SKILL.md) 配套使用；本文档说明安装、能力界线与发布状态。
+> 开关机（关机保留磁盘 ~36h，销毁才清盘）、JupyterLab 与 SSH 隧道、模型与
+> 数据集市场、模型微调、API 流水线、Token、用量、日志、订单以及组织/团队管理。
+> 它与 agent skill 入口 [`SKILL.md`](SKILL.md) 配套使用；本文档说明安装、
+> 能力界线与发布状态。
 
 ## 目录
 
@@ -30,6 +31,7 @@ orders, and organization/team administration.
 ## 产品价值
 
 - **少切换**：算力、JupyterLab、SSH、模型、数据、训练、账单和团队管理集中在一个入口。
+- **关机不丢盘**：`moark stop` / `moark shutdown` 释放算力并保留磁盘约 36h，可随时 `moark start` 恢复；`moark rm` 才永久销毁并清盘。
 - **SSH 优先**：实例内执行命令、查看日志、传输文件优先走 SSH（更低延迟、实时流式输出），Jupyter `exec`/`jlab` 作为无法配置 SSH 时的回退。
 - **少等待**：开机、停止、重启可以批量执行并等待结果，不必逐台盯控制台。
 - **少丢结果**：长任务在远端持续运行，断线后可继续查看状态、日志和产物。
@@ -108,7 +110,7 @@ npx skills add bluemoon-o2/moark-skill --list
 
 - Linux or macOS shell; **stock CPython 3.12+** with no third-party packages.
 - Verified with `python3.12 -S -E` (no site-packages, no environment overrides):
-  136/136 tests pass and `moark --version` works. Only standard-library modules
+  152/152 tests pass and `moark --version` works. Only standard-library modules
   are imported.
 - Optional: Firefox browser for `moark auth set --from-firefox`; `sshpass` for
   password-based SSH auth (`apt install sshpass`); `clang`-style SSH identity
@@ -159,7 +161,9 @@ moark rent 148 --image 206 -y --wait                    # order (pay-as-you-go) 
 moark rent 148 --billing daily --quantity 1             # prepaid order + pay URL
 moark balance                                           # includes coupon vendor/region/host scope
 moark show <ident>
-moark start <ident> | stop <ident> | reboot <ident> | rm <ident> -y
+moark start <ident> | stop <ident> | reboot <ident>
+moark shutdown <ident>              # alias of stop (关机保留磁盘 ~36h, 非删除)
+moark rm <ident> -y                 # 销毁 (destroy) and permanently wipe disks
 moark alias set dev <ident> && moark start dev --wait   # alias + wait
 moark start --all --json | stop --all --wait             # multi-target receipts
 moark self-test [--deep]                                 # read-only preflight
@@ -218,6 +222,10 @@ moark teems quota | teems settings | teems invite
 
 `ident` accepts the full ident, an id, or a unique prefix. Every command
 accepts `--json`; auth/API errors exit 2 and remote execution errors exit 3.
+`moark stop` (aliases `shutdown`/`poweroff`/`off`) shuts an instance down,
+releases its GPUs and keeps the disks for ~36h (resume with `moark start`);
+`moark rm` (alias `destroy`) destroys it and wipes the disks. `moark show`
+prints the `retained` auto-release time for a stopped instance, and
 `moark rent` places a compute-market order (`--quote` only previews price;
 `-y` confirms; `--wait` waits for a paid instance to appear; prepaid orders
 print a dashboard payment URL). Full command reference and API constraints:
@@ -232,8 +240,10 @@ print a dashboard payment URL). Full command reference and API constraints:
 - Request pacing is intentional; do not script start/stop loops. If the API
   mentions `风控`/`安全`, open the dashboard once and refresh cookies with
   `moark auth set --from-firefox`.
-- Destructive commands (instance removal, token/model/dataset/training/workflow
-  deletion, org dissolve) ask for confirmation unless `-y` is passed.
+- Destructive commands (instance removal/销毁, token/model/dataset/training/workflow
+  deletion, org dissolve) ask for confirmation unless `-y` is passed. Instance
+  removal wipes disks permanently; to just stop billing and keep disks for
+  ~36h, use `moark stop <ident>` (alias `moark shutdown`).
 - Organization mutations are invasive: team create is irreversible on the
   current API (no team-delete endpoint), and owner transfer / dissolve need a
   verification code.
@@ -258,7 +268,7 @@ print a dashboard payment URL). Full command reference and API constraints:
 ```bash
 cd moark-skill
 python3 -m unittest discover -s tests
-# Ran 136 tests ... OK
+# Ran 152 tests ... OK
 ```
 
 The tests are offline (fake HTTP client) and can run without cookies or

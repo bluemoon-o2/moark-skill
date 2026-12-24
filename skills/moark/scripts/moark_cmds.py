@@ -29,6 +29,7 @@ from moark_api import (
 from moark_util import (
     DEFAULT_ACCESS_BASE,
     DEFAULT_CONFIG,
+    SHUTDOWN_RETENTION_HOURS,
     expiry_text,
     fmt_ms,
     human_duration,
@@ -39,6 +40,7 @@ from moark_util import (
     normalize_cookie,
     pad,
     props,
+    shutdown_retention_text,
     ssh_host,
 )
 
@@ -381,6 +383,7 @@ def cmd_show(args):
         ("created", fmt_ms(inst.get("created_at"))),
         ("started", fmt_ms(inst.get("started_at"))),
         ("stopped", fmt_ms(inst.get("stopped_at"))),
+        ("retained", shutdown_retention_text(inst)),
         ("expires", expiry_text(inst)), ("machine", inst.get("machine_ident")),
         ("image_id", inst.get("image_id")), ("product_id", inst.get("product_id")),
         ("vm_id", meta.get("vm_id")),
@@ -598,11 +601,17 @@ def _lifecycle(args, kind):
         if rec["after"] == "running" and kind in ("start", "reboot") and rec["settled"]:
             selector = rec["local_aliases"][0] if rec["local_aliases"] else ident
             rec["next_step"] = f"moark jlab {selector} doctor --json"
+        elif kind == "stop" and rec["settled"]:
+            selector = rec["local_aliases"][0] if rec["local_aliases"] else ident
+            rec["next_step"] = f"moark start {selector} --wait"
         receips.append(rec)
         if not json_mode:
             state = "->" if rec["request_sent"] else "=="
             print(f"{ident}: {before} {state} {rec['after']} "
                   f"(settled={rec['settled']})")
+            if (kind == "stop" and rec["settled"] and rec["request_sent"]):
+                print(f"{ident}: disks kept ~{SHUTDOWN_RETENTION_HOURS}h "
+                      f"(关机保留磁盘，非删除); resume with `moark start {ident}`")
             if rec["request_error"]:
                 print(f"{ident}: error: {rec['request_error']}", file=sys.stderr)
     data = {
@@ -651,16 +660,21 @@ def cmd_rm(args):
     if not getattr(client, "cookie", None):
         fail("destroying an instance needs a dashboard session cookie; "
              "official OpenAPI v1 has no destroy endpoint", 2)
+    ident = inst.get("ident")
     if not args.yes:
         if not sys.stdin.isatty():
-            fail("refusing to destroy without --yes (stdin is not a TTY)", 1)
+            fail("refusing to destroy without --yes (stdin is not a TTY); "
+                 f"use `moark stop {ident}` to shut down and keep disks for "
+                 f"~{SHUTDOWN_RETENTION_HOURS}h, or pass --yes to destroy "
+                 "permanently", 1)
         print(f"Destroy {inst.get('ident')} (id {inst.get('id')}, "
               f"{inst.get('gpu_model')} x{inst.get('gpu_num')})? "
-              "Disks and notebooks on /data are lost.")
+              "Disks and notebooks on /data are lost permanently. "
+              f"To shut down and keep disks instead, use: moark stop {ident}")
         if input(f"Type {inst.get('ident')} to confirm: ").strip() != inst.get("ident"):
             fail("confirmation did not match; aborted", 1)
     client.request("DELETE", f"/market/{ns}/instances/{instance_id(inst)}")
-    print(f"{inst.get('ident')}: destroy requested")
+    print(f"{inst.get('ident')}: destroy requested (disks wiped)")
 
 
 def cmd_ports(args):

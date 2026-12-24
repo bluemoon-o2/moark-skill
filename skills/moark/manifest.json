@@ -2,7 +2,7 @@
   "name": "moark",
   "version": "0.1.0",
   "status": "public-release-candidate",
-  "description": "Operate moark.com compute instances, JupyterLab/SSH, GPU rental orders, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
+  "description": "Operate moark.com compute instances, JupyterLab/SSH, GPU rental orders, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill. Prefer shutdown (moark stop/shutdown, keeps disks ~36h) over destroy (moark rm, wipes disks).",
   "entrypoint": "scripts/moark.py",
   "skill": "SKILL.md",
   "readme": "README.md",
@@ -10,7 +10,7 @@
   "commands": [
     "instances", "show", "gpus", "rent", "balance", "models", "datasets",
     "training", "workflows", "tokens", "usage", "logs", "orders",
-    "teems", "start", "stop", "reboot", "rm", "passwd", "ports",
+    "teems", "start", "stop", "shutdown", "reboot", "rm", "passwd", "ports",
     "jupyter", "ssh", "tunnel", "tunnels", "claw", "jlab",
     "exec", "py", "alias", "self-test", "api-refresh", "doctor", "auth"
   ],
@@ -40,7 +40,7 @@
   },
   "tests": {
     "command": "python3 -m unittest discover -s tests",
-    "count": 142,
+    "count": 152,
     "offline": true
   },
   "limitations": [

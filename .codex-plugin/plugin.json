@@ -1,7 +1,7 @@
 {
   "name": "moark",
   "version": "0.1.0",
-  "description": "Operate moark.com compute instances, JupyterLab/SSH, GPU rental orders, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill.",
+  "description": "Operate moark.com compute instances, JupyterLab/SSH, GPU rental orders, model hub, datasets, training, workflows, tokens, usage, logs, orders and organization teams from one CLI skill. Prefer shutdown (moark stop/shutdown, keeps disks ~36h) over destroy (moark rm, wipes disks).",
   "author": {
     "name": "Personal"
   },
@@ -17,7 +17,7 @@
   "interface": {
     "displayName": "Moark",
     "shortDescription": "Moark compute and JupyterLab operator",
-    "longDescription": "List and control GPU/CPU instances, order/rent GPU instances, open SSH tunnels, drive JupyterLab, transfer files with hashes, and manage the rest of the moark console through one auditable CLI.",
+    "longDescription": "List and control GPU/CPU instances (shutdown with moark stop/shutdown to release compute and keep disks ~36h; moark rm destroys and wipes disks), order/rent GPU instances, open SSH tunnels, drive JupyterLab, transfer files with hashes, and manage the rest of the moark console through one auditable CLI.",
     "developerName": "Personal",
     "category": "Developer Tools",
     "capabilities": [
@@ -28,6 +28,7 @@
       "List my moark compute instances and show GPU availability.",
       "Rent an available GPU instance with moark rent and wait for it to start.",
       "Start this instance with --wait and then check its JupyterLab.",
+      "Shut down my idle instance with moark shutdown (keeps disks ~36h) instead of destroying it.",
       "Run a training job over SSH and tail its logs."
     ]
   }

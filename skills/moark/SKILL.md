@@ -1,6 +1,6 @@
 ---
 name: moark
-description: Operate 模力方舟 (moark.com) compute instances and their JupyterLab. Use for any mention of moark / 模力方舟 / /vm-.../lab URLs, or requests to list, start, stop, reboot, destroy GPU/CPU instances, order/rent a GPU instance (下单租卡/租用算力/创建订单), show SSH/Jupyter access, open SSH tunnels or port forwards, publish ports, auto-generate SSH passwords, run code or shell commands on an instance, upload/download files, check nvidia-smi/mx-smi/npu-smi, list available GPUs and prices, list available inference models and per-token pricing, check compute/wallet balance, manage API tokens, check inference usage stats/logs and billing orders, manage model hub and datasets, fine-tune models (training tasks, checkpoints), manage API pipelines (workflows), manage organization namespaces, teams, members, roles, quotas and invite links, or advance the compute dashboard (moark.com/<ns>/dashboard/compute/instances). Use the moark CLI instead of ad-hoc curl; for commands and file transfers inside an instance, prefer `moark ssh` first and fall back to `moark exec`/`jlab` only when SSH cannot be set up.
+description: Operate 模力方舟 (moark.com) compute instances and their JupyterLab. Use for any mention of moark / 模力方舟 / /vm-.../lab URLs, or requests to list, start, stop, shutdown (关机，保留磁盘; prefer shutdown over destroy/删除/销毁 for idle instances), reboot, destroy GPU/CPU instances, order/rent a GPU instance (下单租卡/租用算力/创建订单), show SSH/Jupyter access, open SSH tunnels or port forwards, publish ports, auto-generate SSH passwords, run code or shell commands on an instance, upload/download files, check nvidia-smi/mx-smi/npu-smi, list available GPUs and prices, list available inference models and per-token pricing, check compute/wallet balance, manage API tokens, check inference usage stats/logs and billing orders, manage model hub and datasets, fine-tune models (training tasks, checkpoints), manage API pipelines (workflows), manage organization namespaces, teams, members, roles, quotas and invite links, or advance the compute dashboard (moark.com/<ns>/dashboard/compute/instances). Use the moark CLI instead of ad-hoc curl; for commands and file transfers inside an instance, prefer `moark ssh` first and fall back to `moark exec`/`jlab` only when SSH cannot be set up.
 ---
 
 # Moark
@@ -76,9 +76,9 @@ moark models --search deepseek --limit 10
 moark models --include-unavailable --json
 moark show <ident>                # one instance, SSH command, Jupyter base
 moark start <ident> [--no-gpu] [--wait]
-moark stop <ident> [--wait]
+moark stop <ident> [--wait]       # 关机 / shutdown: frees GPUs, keeps disks ~36h
 moark reboot <ident>
-moark rm <ident>                  # destructive; prompts for ident, -y skips
+moark rm <ident>                  # 销毁 / destroy (wipes disks); prompts for ident, -y skips
 moark passwd <ident>              # auto-generate + set + save SSH password
 moark passwd <ident> --show       # print saved password (--forget to delete)
 moark ports <ident>               # list; `ports <ident> add 8188` / `rm 8188`
@@ -86,6 +86,24 @@ moark ports <ident>               # list; `ports <ident> add 8188` / `rm 8188`
 
 `ident` accepts the full ident, an id, or a unique prefix. `start` refuses when
 idle GPUs are insufficient unless `--no-gpu` (CPU container) or `--force` is used.
+
+### Shutdown vs destroy (关机 vs 销毁)
+
+- **Stop/shutdown** (`moark stop <ident>`, aliases `shutdown`, `poweroff`, `off`;
+  API `POST .../shutdown`) is the normal way to release an idle instance: it
+  stops billing for compute, keeps the disks for ~36h, and can be resumed with
+  `moark start <ident>`.
+- **Destroy** (`moark rm <ident>`, alias `destroy`; API `DELETE .../instances/{id}`)
+  is irreversible and wipes system and data disks. `rm` is not a shutdown; it
+  prompts for the ident unless `-y` is given, and its refusal/safety text points
+  to `moark stop`.
+- `moark show <ident>` prints `retained` for stopped instances: the estimated
+  auto-release time ~36h after shutdown. `stop` prints the same retention hint
+  and a `moark start <ident> --wait` next step. Stopping an instance that
+  started less than 2 minutes ago is guarded against risk control; pass
+  `--force` to override.
+- Stopped instances appear in `moark instances` with status `stopped`; run
+  `moark stop <ident>` again is a no-op, not an error.
 
 ## Rent a GPU (下单租卡)
 
@@ -186,6 +204,9 @@ stable `--json` envelope (`schema_version`, `command`, `success`, `error`,
 is passed. These paths are offline-tested; live verification needs a running
 instance because the account's instances were stopped during development.
 
+- Stopping an instance (关机) frees GPUs and keeps disks for ~36h; only `rm`
+  (销毁) wipes `/data` and the system disk.
+
 ## Aliases and preflight
 
 ```bash
@@ -200,9 +221,10 @@ moark self-test [--deep]           # read-only auth/instance/alias preflight
 ```
 
 `start`/`stop`/`reboot` accept `--all`, `-w/--wait`, `-t/--wait-timeout`, and
-`start` accepts `-c/--no-gpu` / `--cpu-only`. JSON mode returns lifecycle
-receipts with `before`/`after`, `request_sent`, `request_accepted`, `settled`,
-local aliases, and a suggested `next_step`.
+`start` accepts `-c/--no-gpu` / `--cpu-only`. `stop` (别名 `shutdown`,
+`poweroff`, `off`) is the safe idle action; `rm`/`destroy` wipes disks. JSON mode
+returns lifecycle receipts with `before`/`after`, `request_sent`,
+`request_accepted`, `settled`, local aliases, and a suggested `next_step`.
 
 ## Tokens, usage, logs and orders
 

@@ -16,7 +16,7 @@
 
 ### moark
 
-操作模力方舟（moark.com）计算实例及其 JupyterLab。提及 `moark` / `模力方舟` / `/vm-.../lab` 链接，或需要查询、下单租卡、开关机、重启、销毁 GPU/CPU 实例，查看 SSH/Jupyter 入口，建立隧道，发布端口，自动生成 SSH 密码，运行代码或 shell 命令，上传下载文件，检查 `nvidia-smi` / `mx-smi` / `npu-smi`，查询 GPU 与价格，管理模型、数据集、微调任务、API 工作流、令牌、用量、日志、订单和组织团队时，使用本技能。用 moark CLI 取代临时拼 curl；实例内执行命令、查看日志和传输文件优先走 `moark ssh`，仅在无法配置 SSH 时回退到 `moark exec`/`jlab`。
+操作模力方舟（moark.com）计算实例及其 JupyterLab。提及 `moark` / `模力方舟` / `/vm-.../lab` 链接，或需要查询、下单租卡、开关机（优先用 `moark stop`/`shutdown` 关机并保留磁盘约 36 小时，而非 `rm` 销毁清盘）、重启、销毁 GPU/CPU 实例，查看 SSH/Jupyter 入口，建立隧道，发布端口，自动生成 SSH 密码，运行代码或 shell 命令，上传下载文件，检查 `nvidia-smi` / `mx-smi` / `npu-smi`，查询 GPU 与价格，管理模型、数据集、微调任务、API 工作流、令牌、用量、日志、订单和组织团队时，使用本技能。用 moark CLI 取代临时拼 curl；实例内执行命令、查看日志和传输文件优先走 `moark ssh`，仅在无法配置 SSH 时回退到 `moark exec`/`jlab`。
 
 **适用于：**
 
@@ -31,6 +31,7 @@
 **覆盖能力：**
 
 - 算力实例、GPU/CPU 容器、下单租卡、余额与 GPU 价格
+- 关机（释放算力、保留磁盘约 36h）优先于销毁（永久清盘）
 - JupyterLab、SSH、隧道、端口与自动密码
 - 容器内命令、持久终端、可恢复任务与文件传输
 - 模型市场、数据集、微调任务与 API 工作流
@@ -64,6 +65,10 @@ npx skills add bluemoon-o2/moark-skill --list
 
 ```
 启动 EXAMPLEINST0000001，等它就绪
+```
+
+```
+关闭 EXAMPLEINST0000001（关机保留磁盘，不要销毁）
 ```
 
 ```

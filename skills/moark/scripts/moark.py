@@ -389,7 +389,9 @@ def build_parser():
     p.add_argument("-t", "--wait-timeout", type=int, default=900)
     p.add_argument("--all", action="store_true", help="start every stopped/failed instance")
 
-    p = cmd("stop", cmds.cmd_stop, "shut down an instance", ("poweroff", "off"))
+    p = cmd("stop", cmds.cmd_stop,
+            "shut down (关机) an instance; keeps disks ~36h", 
+            ("poweroff", "off", "shutdown"))
     p.add_argument("ident", nargs="?")
     p.add_argument("-w", "--wait", action="store_true")
     p.add_argument("--force", action="store_true",
@@ -403,7 +405,8 @@ def build_parser():
     p.add_argument("-t", "--wait-timeout", type=int, default=600)
     p.add_argument("--all", action="store_true", help="reboot every running instance")
 
-    p = cmd("rm", cmds.cmd_rm, "destroy an instance", ("destroy",))
+    p = cmd("rm", cmds.cmd_rm,
+            "destroy (销毁) an instance and wipe its disks", ("destroy",))
     p.add_argument("ident")
     p.add_argument("-y", "--yes", action="store_true", help="skip confirmation")
 
